@@ -39,7 +39,6 @@ export {
   // Diff atoms
   agentsDiffSidebarWidthAtom,
   agentsChangesPanelWidthAtom,
-  agentsDiffSidebarOpenAtom,
   agentsFocusedDiffFileAtom,
   filteredDiffFilesAtom,
   subChatFilesAtom,

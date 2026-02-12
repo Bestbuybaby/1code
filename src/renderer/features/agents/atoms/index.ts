@@ -352,14 +352,6 @@ export const diffSidebarOpenAtomFamily = atomFamily((chatId: string) =>
   ),
 )
 
-// Legacy global atom - kept for backwards compatibility, maps to empty string key
-// TODO: Remove after migration
-export const agentsDiffSidebarOpenAtom = atomWithWindowStorage<boolean>(
-  "agents-diff-sidebar-open",
-  false,
-  { getOnInit: true },
-)
-
 // Focused file path in diff sidebar (for scroll-to-file feature)
 // Set by AgentEditTool on click, consumed by AgentDiffView
 export const agentsFocusedDiffFileAtom = atom<string | null>(null)

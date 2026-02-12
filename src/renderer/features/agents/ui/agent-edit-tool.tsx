@@ -20,7 +20,7 @@ import { AgentToolInterrupted } from "./agent-tool-interrupted"
 import { areToolPropsEqual } from "./agent-tool-utils"
 import { getFileIconByExtension } from "../mentions/agents-file-mention"
 import { useFileOpen } from "../mentions"
-import { agentsDiffSidebarOpenAtom, agentsFocusedDiffFileAtom, selectedProjectAtom } from "../atoms"
+import { selectedProjectAtom } from "../atoms"
 import { cn } from "../../../lib/utils"
 
 interface AgentEditToolProps {
@@ -224,8 +224,6 @@ export const AgentEditTool = memo(function AgentEditTool({
   const codeTheme = useCodeTheme()
 
   // Atoms for opening diff sidebar and focusing on file
-  const setDiffSidebarOpen = useSetAtom(agentsDiffSidebarOpenAtom)
-  const setFocusedDiffFile = useSetAtom(agentsFocusedDiffFileAtom)
   const selectedProject = useAtomValue(selectedProjectAtom)
   const projectPath = selectedProject?.path
   const onOpenFile = useFileOpen()
@@ -256,13 +254,6 @@ export const AgentEditTool = memo(function AgentEditTool({
   const displayPath = useMemo(() => {
     return getDisplayPath(filePath, projectPath)
   }, [filePath, projectPath])
-
-  // Handler to open diff sidebar and focus on this file
-  const handleOpenInDiff = useCallback(() => {
-    if (!displayPath) return
-    setDiffSidebarOpen(true)
-    setFocusedDiffFile(displayPath)
-  }, [displayPath, setDiffSidebarOpen, setFocusedDiffFile])
 
   // Memoized click handlers to prevent inline function re-creation
   const handleHeaderClick = useCallback(() => {

@@ -80,10 +80,9 @@ async function scanDirectory(
 ): Promise<FileEntry[]> {
   if (depth > maxDepth) return []
 
-  const entries: FileEntry[] = []
-
   try {
     const dirEntries = await readdir(currentPath, { withFileTypes: true })
+    const entryPromises: Promise<FileEntry[]>[] = []
 
     for (const entry of dirEntries) {
       const fullPath = join(currentPath, entry.name)
@@ -95,12 +94,14 @@ async function scanDirectory(
         // Skip hidden directories (except .github, .vscode, etc.)
         if (entry.name.startsWith(".") && !entry.name.startsWith(".github") && !entry.name.startsWith(".vscode")) continue
 
-        // Add the folder itself to results
-        entries.push({ path: relativePath, type: "folder" })
-
-        // Recurse into subdirectory
-        const subEntries = await scanDirectory(rootPath, fullPath, depth + 1, maxDepth)
-        entries.push(...subEntries)
+        // Add the folder itself to results and recurse into subdirectory
+        // This preserves the order: current folder -> sub-entries
+        entryPromises.push(
+          scanDirectory(rootPath, fullPath, depth + 1, maxDepth).then((subEntries) => [
+            { path: relativePath, type: "folder" },
+            ...subEntries,
+          ])
+        )
       } else if (entry.isFile()) {
         // Skip ignored files
         if (IGNORED_FILES.has(entry.name)) continue
@@ -112,15 +113,17 @@ async function scanDirectory(
           if (!ALLOWED_LOCK_FILES.has(entry.name)) continue
         }
 
-        entries.push({ path: relativePath, type: "file" })
+        entryPromises.push(Promise.resolve([{ path: relativePath, type: "file" }]))
       }
     }
+
+    const results = await Promise.all(entryPromises)
+    return results.flat()
   } catch (error) {
     // Silently skip directories we can't read
     console.warn(`[files] Could not read directory: ${currentPath}`, error)
+    return []
   }
-
-  return entries
 }
 
 /**

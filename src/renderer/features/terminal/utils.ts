@@ -54,3 +54,30 @@ export function debounce<T extends (...args: unknown[]) => void>(
 
   return debounced
 }
+
+/**
+ * Resolve a file path from the terminal against the current working directory.
+ * Handles basic relative paths and cleanup.
+ *
+ * @param cwd - Current working directory
+ * @param path - Path to resolve (absolute or relative)
+ * @returns Resolved absolute path (or best guess)
+ */
+export function resolveTerminalPath(cwd: string, path: string): string {
+  // If path is absolute (starts with / or ~), return as is
+  if (path.startsWith("/") || path.startsWith("~")) {
+    return path
+  }
+
+  // Clean up leading ./
+  let cleanPath = path
+  if (cleanPath.startsWith("./")) {
+    cleanPath = cleanPath.slice(2)
+  }
+
+  // Simple join with cwd
+  // Ensure cwd doesn't end with /
+  const cleanCwd = cwd.endsWith("/") ? cwd.slice(0, -1) : cwd
+
+  return `${cleanCwd}/${cleanPath}`
+}

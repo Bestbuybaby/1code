@@ -9,6 +9,7 @@ import { toast } from "sonner"
 import { trpc } from "@/lib/trpc"
 import { terminalCwdAtom } from "./atoms"
 import { fullThemeDataAtom } from "@/lib/atoms"
+import { fileViewerOpenAtomFamily } from "@/features/agents/atoms"
 import {
   createTerminalInstance,
   getDefaultTerminalBg,
@@ -22,7 +23,7 @@ import {
 import { getTerminalTheme, getTerminalThemeFromVSCode } from "./config"
 import { parseCwd } from "./parseCwd"
 import { sanitizeForTitle } from "./commandBuffer"
-import { shellEscapePaths } from "./utils"
+import { shellEscapePaths, resolveTerminalPath } from "./utils"
 import { TerminalSearch } from "./TerminalSearch"
 import type { TerminalProps, TerminalStreamEvent } from "./types"
 import "xterm/css/xterm.css"
@@ -48,6 +49,13 @@ export function Terminal({
     initialCwd || cwd,
   )
   const setGlobalCwds = useSetAtom(terminalCwdAtom)
+
+  // File viewer atom for the current workspace
+  const fileViewerAtom = useMemo(
+    () => fileViewerOpenAtomFamily(workspaceId),
+    [workspaceId],
+  )
+  const setFileViewerPath = useSetAtom(fileViewerAtom)
 
   // Theme detection
   const { resolvedTheme } = useTheme()
@@ -155,7 +163,10 @@ export function Terminal({
         isDark,
         onFileLinkClick: (path, line, column) => {
           console.log("[Terminal] File link clicked:", path, line, column)
-          // TODO: Open file in editor
+          const currentCwd = terminalCwdRef.current || cwd || ""
+          const resolvedPath = resolveTerminalPath(currentCwd, path)
+          console.log("[Terminal] Opening file:", resolvedPath)
+          setFileViewerPath(resolvedPath)
         },
         onUrlClick: (url) => {
           console.log("[Terminal] URL clicked:", url)

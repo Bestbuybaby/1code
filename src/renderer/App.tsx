@@ -1,33 +1,29 @@
-import { Provider as JotaiProvider, useAtomValue, useSetAtom } from "jotai"
-import { ThemeProvider, useTheme } from "next-themes"
-import { useEffect, useMemo } from "react"
-import { Toaster } from "sonner"
-import { TooltipProvider } from "./components/ui/tooltip"
-import { TRPCProvider } from "./contexts/TRPCProvider"
-import { WindowProvider, getInitialWindowParams } from "./contexts/WindowContext"
-import { selectedProjectAtom, selectedAgentChatIdAtom } from "./features/agents/atoms"
-import { useAgentSubChatStore } from "./features/agents/stores/sub-chat-store"
-import { AgentsLayout } from "./features/layout/agents-layout"
+import { Provider as JotaiProvider } from "jotai";
+import { ThemeProvider, useTheme } from "next-themes";
+import { useEffect } from "react";
+import { Toaster } from "sonner";
+import { TooltipProvider } from "./components/ui/tooltip";
+import { TRPCProvider } from "./contexts/TRPCProvider";
+import { WindowProvider } from "./contexts/WindowContext";
+import { AgentsLayout } from "./features/layout/agents-layout";
 import {
   AnthropicOnboardingPage,
   ApiKeyOnboardingPage,
   BillingMethodPage,
   SelectRepoPage,
-} from "./features/onboarding"
-import { identify, initAnalytics, shutdown } from "./lib/analytics"
-import {
-  anthropicOnboardingCompletedAtom, apiKeyOnboardingCompletedAtom,
-  billingMethodAtom
-} from "./lib/atoms"
-import { appStore } from "./lib/jotai-store"
-import { VSCodeThemeProvider } from "./lib/themes/theme-provider"
-import { trpc } from "./lib/trpc"
+} from "./features/onboarding";
+import { useOnboardingStatus } from "./hooks/useOnboardingStatus";
+import { useProjectValidation } from "./hooks/useProjectValidation";
+import { useWindowParams } from "./hooks/useWindowParams";
+import { identify, initAnalytics, shutdown } from "./lib/analytics";
+import { appStore } from "./lib/jotai-store";
+import { VSCodeThemeProvider } from "./lib/themes/theme-provider";
 
 /**
  * Custom Toaster that adapts to theme
  */
 function ThemedToaster() {
-  const { resolvedTheme } = useTheme()
+  const { resolvedTheme } = useTheme();
 
   return (
     <Toaster
@@ -35,76 +31,21 @@ function ThemedToaster() {
       theme={resolvedTheme as "light" | "dark" | "system"}
       closeButton
     />
-  )
+  );
 }
 
 /**
  * Main content router - decides which page to show based on onboarding state
  */
 function AppContent() {
-  const billingMethod = useAtomValue(billingMethodAtom)
-  const setBillingMethod = useSetAtom(billingMethodAtom)
-  const anthropicOnboardingCompleted = useAtomValue(
-    anthropicOnboardingCompletedAtom
-  )
-  const setAnthropicOnboardingCompleted = useSetAtom(anthropicOnboardingCompletedAtom)
-  const apiKeyOnboardingCompleted = useAtomValue(apiKeyOnboardingCompletedAtom)
-  const setApiKeyOnboardingCompleted = useSetAtom(apiKeyOnboardingCompletedAtom)
-  const selectedProject = useAtomValue(selectedProjectAtom)
-  const setSelectedChatId = useSetAtom(selectedAgentChatIdAtom)
-  const { setActiveSubChat, addToOpenSubChats, setChatId } = useAgentSubChatStore()
+  useWindowParams();
+  const {
+    billingMethod,
+    anthropicOnboardingCompleted,
+    apiKeyOnboardingCompleted,
+  } = useOnboardingStatus();
 
-  // Apply initial window params (chatId/subChatId) when opening via "Open in new window"
-  useEffect(() => {
-    const params = getInitialWindowParams()
-    if (params.chatId) {
-      console.log("[App] Opening chat from window params:", params.chatId, params.subChatId)
-      setSelectedChatId(params.chatId)
-      setChatId(params.chatId)
-      if (params.subChatId) {
-        addToOpenSubChats(params.subChatId)
-        setActiveSubChat(params.subChatId)
-      }
-    }
-  }, [setSelectedChatId, setChatId, addToOpenSubChats, setActiveSubChat])
-
-  // Check if user has existing CLI config (API key or proxy)
-  // Based on PR #29 by @sa4hnd
-  const { data: cliConfig, isLoading: isLoadingCliConfig } =
-    trpc.claudeCode.hasExistingCliConfig.useQuery()
-
-  // Migration: If user already completed Anthropic onboarding but has no billing method set,
-  // automatically set it to "claude-subscription" (legacy users before billing method was added)
-  useEffect(() => {
-    if (!billingMethod && anthropicOnboardingCompleted) {
-      setBillingMethod("claude-subscription")
-    }
-  }, [billingMethod, anthropicOnboardingCompleted, setBillingMethod])
-
-  // Auto-skip onboarding if user has existing CLI config (API key or proxy)
-  // This allows users with ANTHROPIC_API_KEY to use the app without OAuth
-  useEffect(() => {
-    if (cliConfig?.hasConfig && !billingMethod) {
-      console.log("[App] Detected existing CLI config, auto-completing onboarding")
-      setBillingMethod("api-key")
-      setApiKeyOnboardingCompleted(true)
-    }
-  }, [cliConfig?.hasConfig, billingMethod, setBillingMethod, setApiKeyOnboardingCompleted])
-
-  // Fetch projects to validate selectedProject exists
-  const { data: projects, isLoading: isLoadingProjects } =
-    trpc.projects.list.useQuery()
-
-  // Validated project - only valid if exists in DB
-  const validatedProject = useMemo(() => {
-    if (!selectedProject) return null
-    // While loading, trust localStorage value to prevent flicker
-    if (isLoadingProjects) return selectedProject
-    // After loading, validate against DB
-    if (!projects) return null
-    const exists = projects.some((p) => p.id === selectedProject.id)
-    return exists ? selectedProject : null
-  }, [selectedProject, projects, isLoadingProjects])
+  const { validatedProject, isLoadingProjects } = useProjectValidation();
 
   // Determine which page to show:
   // 1. No billing method selected -> BillingMethodPage
@@ -113,62 +54,65 @@ function AppContent() {
   // 4. No valid project selected -> SelectRepoPage
   // 5. Otherwise -> AgentsLayout
   if (!billingMethod) {
-    return <BillingMethodPage />
+    return <BillingMethodPage />;
   }
 
-  if (billingMethod === "claude-subscription" && !anthropicOnboardingCompleted) {
-    return <AnthropicOnboardingPage />
+  if (
+    billingMethod === "claude-subscription" &&
+    !anthropicOnboardingCompleted
+  ) {
+    return <AnthropicOnboardingPage />;
   }
 
   if (
     (billingMethod === "api-key" || billingMethod === "custom-model") &&
     !apiKeyOnboardingCompleted
   ) {
-    return <ApiKeyOnboardingPage />
+    return <ApiKeyOnboardingPage />;
   }
 
   if (!validatedProject && !isLoadingProjects) {
-    return <SelectRepoPage />
+    return <SelectRepoPage />;
   }
 
-  return <AgentsLayout />
+  return <AgentsLayout />;
 }
 
 export function App() {
   // Initialize analytics on mount
   useEffect(() => {
-    initAnalytics()
+    initAnalytics();
 
     // Sync analytics opt-out status to main process
     const syncOptOutStatus = async () => {
       try {
         const optOut =
-          localStorage.getItem("preferences:analytics-opt-out") === "true"
-        await window.desktopApi?.setAnalyticsOptOut(optOut)
+          localStorage.getItem("preferences:analytics-opt-out") === "true";
+        await window.desktopApi?.setAnalyticsOptOut(optOut);
       } catch (error) {
-        console.warn("[Analytics] Failed to sync opt-out status:", error)
+        console.warn("[Analytics] Failed to sync opt-out status:", error);
       }
-    }
-    syncOptOutStatus()
+    };
+    syncOptOutStatus();
 
     // Identify user if already authenticated
     const identifyUser = async () => {
       try {
-        const user = await window.desktopApi?.getUser()
+        const user = await window.desktopApi?.getUser();
         if (user?.id) {
-          identify(user.id, { email: user.email, name: user.name })
+          identify(user.id, { email: user.email, name: user.name });
         }
       } catch (error) {
-        console.warn("[Analytics] Failed to identify user:", error)
+        console.warn("[Analytics] Failed to identify user:", error);
       }
-    }
-    identifyUser()
+    };
+    identifyUser();
 
     // Cleanup on unmount
     return () => {
-      shutdown()
-    }
-  }, [])
+      shutdown();
+    };
+  }, []);
 
   return (
     <WindowProvider>
@@ -190,5 +134,5 @@ export function App() {
         </ThemeProvider>
       </JotaiProvider>
     </WindowProvider>
-  )
+  );
 }

@@ -21,6 +21,7 @@ type RemoteChatTransportConfig = {
   sandboxUrl: string
   mode: "plan" | "agent"
   model?: string // Claude model ID (e.g., "claude-sonnet-4-20250514")
+  streamId?: string // Stream ID for reconnection
 }
 
 /**
@@ -269,7 +270,16 @@ export class RemoteChatTransport implements ChatTransport<UIMessage> {
   }
 
   async reconnectToStream(): Promise<ReadableStream<UIMessageChunk> | null> {
-    // TODO: Implement stream reconnection using stream_id from sub-chat
-    return null
+    const streamId = this.config.streamId
+    if (!streamId) {
+      return null
+    }
+
+    const subId = this.config.subChatId.slice(-8)
+    console.log(`[RemoteTransport] RECONNECT streamId=${streamId} subId=${subId}`)
+
+    // Create a ReadableStream that receives chunks from IPC (reuses existing IPC listeners on main process)
+    // We don't pass abortSignal here as reconnection usually happens implicitly via useChat resume
+    return this.createIPCStream(streamId, subId)
   }
 }

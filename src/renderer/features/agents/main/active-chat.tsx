@@ -5722,6 +5722,7 @@ Make sure to preserve all functionality from both branches when resolving confli
           sandboxUrl: chatSandboxUrl,
           mode: subChatMode,
           model: modelString,
+          streamId: subChat?.stream_id || undefined,
         })
       } else if (worktreePath) {
         // Local worktree chat: use IPC transport
@@ -5921,6 +5922,7 @@ Make sure to preserve all functionality from both branches when resolving confli
         sandboxUrl: newSubChatSandboxUrl,
         mode: subChatMode,
         model: modelString,
+        streamId: undefined, // New chat has no stream ID yet
       })
     } else if (worktreePath) {
       // Local worktree chat: use IPC transport

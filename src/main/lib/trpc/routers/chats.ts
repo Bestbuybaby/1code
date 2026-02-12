@@ -851,16 +851,29 @@ export const chatsRouter = router({
    * Uses GitCache for instant responses when diff hasn't changed
    */
   getParsedDiff: publicProcedure
-    .input(z.object({ chatId: z.string() }))
+    .input(z.object({
+      chatId: z.string().optional(),
+      worktreePath: z.string().optional(),
+    }))
     .query(async ({ input }) => {
       const db = getDatabase()
-      const chat = db
-        .select()
-        .from(chats)
-        .where(eq(chats.id, input.chatId))
-        .get()
+      let worktreePath = input.worktreePath
+      let baseBranch: string | undefined
 
-      if (!chat?.worktreePath) {
+      if (input.chatId) {
+        const chat = db
+          .select()
+          .from(chats)
+          .where(eq(chats.id, input.chatId))
+          .get()
+
+        if (chat?.worktreePath) {
+          worktreePath = chat.worktreePath
+          baseBranch = chat.baseBranch ?? undefined
+        }
+      }
+
+      if (!worktreePath) {
         return {
           files: [],
           totalAdditions: 0,
@@ -872,8 +885,8 @@ export const chatsRouter = router({
 
       // 1. Get raw diff (only uncommitted changes - don't show branch diff after commit)
       const result = await getWorktreeDiff(
-        chat.worktreePath,
-        chat.baseBranch ?? undefined,
+        worktreePath,
+        baseBranch,
         { onlyUncommitted: true },
       )
 
@@ -895,7 +908,7 @@ export const chatsRouter = router({
         totalDeletions: number
         fileContents: Record<string, string>
       }
-      const cached = gitCache.getParsedDiff<ParsedDiffResponse>(chat.worktreePath, diffHash)
+      const cached = gitCache.getParsedDiff<ParsedDiffResponse>(worktreePath, diffHash)
       if (cached) {
         return cached
       }
@@ -926,7 +939,7 @@ export const chatsRouter = router({
       await Promise.all(
         filesToFetch.map(async ({ key, filePath }) => {
           try {
-            const fullPath = path.join(chat.worktreePath!, filePath)
+            const fullPath = path.join(worktreePath!, filePath)
 
             // Check file size first
             const stats = await fs.stat(fullPath)
@@ -959,7 +972,7 @@ export const chatsRouter = router({
       }
 
       // 6. Store in cache
-      gitCache.setParsedDiff(chat.worktreePath, diffHash, response)
+      gitCache.setParsedDiff(worktreePath, diffHash, response)
       return response
     }),
 

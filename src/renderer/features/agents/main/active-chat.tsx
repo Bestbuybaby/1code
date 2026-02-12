@@ -5184,7 +5184,39 @@ export function ChatView({
 
       // Desktop without chat (viewing main repo directly)
       if (worktreePath && !chatId) {
-        // TODO: Need to add endpoint that accepts worktreePath directly
+        const result = await trpcClient.chats.getParsedDiff.query({ worktreePath })
+
+        if (result.files.length > 0) {
+          // Store parsed files directly (already parsed on server)
+          setParsedFileDiffs(result.files)
+
+          // Store prefetched file contents
+          setPrefetchedFileContents(result.fileContents)
+
+          // Set diff content to null since we have parsed files
+          // (AgentDiffView will use parsedFileDiffs when available)
+          setDiffContent(null)
+
+          setDiffStats({
+            fileCount: result.files.length,
+            additions: result.totalAdditions,
+            deletions: result.totalDeletions,
+            isLoading: false,
+            hasChanges: result.files.length > 0,
+          })
+        } else {
+          setDiffStats({
+            fileCount: 0,
+            additions: 0,
+            deletions: 0,
+            isLoading: false,
+            hasChanges: false,
+          })
+          // Use empty array instead of null to signal "no changes" vs "still loading"
+          setParsedFileDiffs([])
+          setPrefetchedFileContents({})
+          setDiffContent(null)
+        }
         return
       }
 

@@ -4,7 +4,7 @@ import { getDatabase, projects } from "../../db"
 import { eq, desc } from "drizzle-orm"
 import { dialog, BrowserWindow, app } from "electron"
 import { basename, join } from "path"
-import { exec } from "node:child_process"
+import { execFile } from "node:child_process"
 import { promisify } from "node:util"
 import { existsSync } from "node:fs"
 import { mkdir, copyFile, unlink } from "node:fs/promises"
@@ -13,7 +13,7 @@ import { getGitRemoteInfo } from "../../git"
 import { trackProjectOpened } from "../../analytics"
 import { getLaunchDirectory } from "../../cli"
 
-const execAsync = promisify(exec)
+const execFileAsync = promisify(execFile)
 
 export const projectsRouter = router({
   /**
@@ -248,9 +248,14 @@ export const projectsRouter = router({
       let owner: string | null = null
       let repo: string | null = null
 
+      // Strict regex for owner/repo to prevent command injection and ensure valid GitHub names
+      // Owner: alphanumeric, hyphens (cannot start/end with hyphen, max 39 chars - simplified here)
+      // Repo: alphanumeric, hyphens, underscores, periods
+      const safeNameRegex = "([a-zA-Z0-9._-]+)"
+
       // Match HTTPS format: https://github.com/owner/repo
       const httpsMatch = repoUrl.match(
-        /https?:\/\/github\.com\/([^/]+)\/([^/]+)/,
+        new RegExp(`^https?:\\/\\/github\\.com\\/${safeNameRegex}\\/${safeNameRegex}(?:\\.git)?$`),
       )
       if (httpsMatch) {
         owner = httpsMatch[1] || null
@@ -258,14 +263,18 @@ export const projectsRouter = router({
       }
 
       // Match SSH format: git@github.com:owner/repo
-      const sshMatch = repoUrl.match(/git@github\.com:([^/]+)\/(.+)/)
+      const sshMatch = repoUrl.match(
+        new RegExp(`^git@github\\.com:${safeNameRegex}\\/${safeNameRegex}(?:\\.git)?$`),
+      )
       if (sshMatch) {
         owner = sshMatch[1] || null
         repo = sshMatch[2]?.replace(/\.git$/, "") || null
       }
 
       // Match short format: owner/repo
-      const shortMatch = repoUrl.match(/^([^/]+)\/([^/]+)$/)
+      const shortMatch = repoUrl.match(
+        new RegExp(`^${safeNameRegex}\\/${safeNameRegex}$`),
+      )
       if (shortMatch) {
         owner = shortMatch[1] || null
         repo = shortMatch[2]?.replace(/\.git$/, "") || null
@@ -325,7 +334,7 @@ export const projectsRouter = router({
 
       // Clone the repo
       const cloneUrl = `https://github.com/${owner}/${repo}.git`
-      await execAsync(`git clone "${cloneUrl}" "${clonePath}"`)
+      await execFileAsync("git", ["clone", "--", cloneUrl, clonePath])
 
       // Get git info and create project
       const db = getDatabase()

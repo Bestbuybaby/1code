@@ -585,7 +585,11 @@ export const sandboxImportRouter = router({
 			const claudeSessions = importResult.claudeSessions || [];
 			console.log(`[OPEN-LOCALLY] Available Claude sessions: ${claudeSessions.length}`);
 
-			for (const remoteSubChat of remoteChatData.subChats) {
+			// Prepare all sub-chats for batch insert
+			const subChatValues: (typeof subChats.$inferInsert)[] = [];
+			const matchingSessionsMap: Record<number, any> = {};
+
+			remoteChatData.subChats.forEach((remoteSubChat, index) => {
 				const messagesArray = remoteSubChat.messages || [];
 				const messagesCount = Array.isArray(messagesArray) ? messagesArray.length : 0;
 				console.log(`[OPEN-LOCALLY] Importing sub-chat: ${remoteSubChat.name} (mode: ${remoteSubChat.mode}, messages: ${messagesCount})`);
@@ -602,35 +606,48 @@ export const sandboxImportRouter = router({
 					? claudeSessions.find(s => s.sessionId === messageSessionId)
 					: undefined;
 
-				// Create subChat with sessionId if we have a matching session
-				const createdSubChat = db.insert(subChats)
-					.values({
-						chatId: chat.id,
-						name: remoteSubChat.name,
-						mode: remoteSubChat.mode === "plan" ? "plan" : "agent",
-						messages: JSON.stringify(messagesArray),
-						// Set sessionId if we have matching Claude session (enables resume)
-						...(matchingSession && { sessionId: messageSessionId }),
-					})
-					.returning()
-					.get();
-
-				// Write Claude session files if we have a matching one
 				if (matchingSession) {
-					try {
-						await writeClaudeSession(
-							createdSubChat.id,
-							input.targetPath,
-							matchingSession,
-						);
-						console.log(`[OPEN-LOCALLY] Wrote Claude session for subChat ${createdSubChat.id} with sessionId ${messageSessionId}`);
-					} catch (sessionErr) {
-						console.error(`[OPEN-LOCALLY] Failed to write Claude session:`, sessionErr);
-					}
+					matchingSessionsMap[index] = matchingSession;
 				} else if (messageSessionId) {
 					console.log(`[OPEN-LOCALLY] No matching Claude session found for sessionId: ${messageSessionId.slice(0, 8)}...`);
 				} else {
 					console.log(`[OPEN-LOCALLY] No sessionId in messages or no sessions exported`);
+				}
+
+				subChatValues.push({
+					chatId: chat.id,
+					name: remoteSubChat.name,
+					mode: remoteSubChat.mode === "plan" ? "plan" : "agent",
+					messages: JSON.stringify(messagesArray),
+					// Set sessionId if we have matching Claude session (enables resume)
+					...(matchingSession && { sessionId: messageSessionId }),
+				});
+			});
+
+			if (subChatValues.length > 0) {
+				const insertedSubChats = db.insert(subChats)
+					.values(subChatValues)
+					.returning()
+					.all();
+
+				// Write Claude session files if we have a matching one
+				// We iterate over insertedSubChats which should be in the same order as subChatValues
+				for (let i = 0; i < insertedSubChats.length; i++) {
+					const createdSubChat = insertedSubChats[i];
+					const matchingSession = matchingSessionsMap[i];
+
+					if (matchingSession) {
+						try {
+							await writeClaudeSession(
+								createdSubChat.id,
+								input.targetPath,
+								matchingSession,
+							);
+							console.log(`[OPEN-LOCALLY] Wrote Claude session for subChat ${createdSubChat.id} with sessionId ${matchingSession.sessionId}`);
+						} catch (sessionErr) {
+							console.error(`[OPEN-LOCALLY] Failed to write Claude session:`, sessionErr);
+						}
+					}
 				}
 			}
 

@@ -14,6 +14,7 @@ import { trpc } from "../../../../lib/trpc";
 import { cn } from "../../../../lib/utils";
 import { usePRStatus } from "../../../../hooks/usePRStatus";
 import { PRIcon } from "../pr-icon";
+import { CreateBranchDialog } from "./create-branch-dialog";
 
 type LayoutMode = "compact" | "standard" | "wide" | "full";
 
@@ -42,6 +43,7 @@ export function ChangesPanelHeader({
 	const [lastFetchTime, setLastFetchTime] = useState<Date | null>(null);
 	const [isRefreshing, setIsRefreshing] = useState(false);
 	const [displayTime, setDisplayTime] = useState<string>("");
+	const [isCreateBranchOpen, setIsCreateBranchOpen] = useState(false);
 	const timeoutRef = useRef<NodeJS.Timeout | null>(null);
 
 	const { data: branchData, refetch: refetchBranches } = trpc.changes.getBranches.useQuery(
@@ -159,7 +161,7 @@ export function ChangesPanelHeader({
 					{branches.length > 0 && <DropdownMenuSeparator />}
 					<DropdownMenuItem
 						onClick={() => {
-							// TODO: Implement create branch dialog
+							setIsCreateBranchOpen(true);
 						}}
 						className="text-xs"
 					>
@@ -168,6 +170,13 @@ export function ChangesPanelHeader({
 					</DropdownMenuItem>
 				</DropdownMenuContent>
 			</DropdownMenu>
+
+			<CreateBranchDialog
+				open={isCreateBranchOpen}
+				onOpenChange={setIsCreateBranchOpen}
+				worktreePath={worktreePath}
+				currentBranch={currentBranch}
+			/>
 
 			{/* Right side: PR status + Fetch */}
 			<div className="flex items-center gap-1">

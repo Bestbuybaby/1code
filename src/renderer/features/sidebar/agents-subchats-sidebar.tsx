@@ -40,6 +40,7 @@ import {
   type SubChatMeta,
 } from "../agents/stores/sub-chat-store"
 import { useShallow } from "zustand/react/shallow"
+import { useVirtualizer } from "@tanstack/react-virtual"
 import {
   PlusIcon,
   ArchiveIcon,
@@ -354,6 +355,53 @@ export function AgentsSubChatsSidebar({
     return [...pinnedChats, ...unpinnedChats]
   }, [pinnedChats, unpinnedChats])
 
+  // Flatten the list for virtualization
+  const flatItems = useMemo(() => {
+    const items: Array<{
+      type: "header" | "chat" | "spacer"
+      data?: SubChatMeta
+      text?: string
+      originalIndex?: number
+    }> = []
+
+    if (pinnedChats.length > 0) {
+      items.push({ type: "header", text: "Pinned Chats" })
+      pinnedChats.forEach((chat, i) => {
+        items.push({ type: "chat", data: chat, originalIndex: i })
+      })
+      // Spacer after pinned chats (mb-3 equivalent)
+      items.push({ type: "spacer" })
+    }
+
+    if (unpinnedChats.length > 0) {
+      items.push({
+        type: "header",
+        text: pinnedChats.length > 0 ? "Recent chats" : "Chats",
+      })
+      unpinnedChats.forEach((chat, i) => {
+        items.push({
+          type: "chat",
+          data: chat,
+          originalIndex: pinnedChats.length + i,
+        })
+      })
+    }
+
+    return items
+  }, [pinnedChats, unpinnedChats])
+
+  const rowVirtualizer = useVirtualizer({
+    count: flatItems.length,
+    getScrollElement: () => scrollContainerRef.current,
+    estimateSize: (index) => {
+      const item = flatItems[index]
+      if (item.type === "header") return 20 // h-4 (16px) + mb-1 (4px)
+      if (item.type === "spacer") return 12 // mb-3 (12px)
+      return 52 // Approximate height for chat items
+    },
+    overscan: 20,
+  })
+
   // Reset focused index when search query changes
   React.useEffect(() => {
     setFocusedChatIndex(-1)
@@ -361,18 +409,31 @@ export function AgentsSubChatsSidebar({
 
   // Scroll focused item into view
   React.useEffect(() => {
-    if (focusedChatIndex >= 0 && filteredSubChats.length > 0) {
-      const focusedElement = scrollContainerRef.current?.querySelector(
-        `[data-subchat-index="${focusedChatIndex}"]`,
-      ) as HTMLElement
-      if (focusedElement) {
-        focusedElement.scrollIntoView({
-          block: "nearest",
+    if (focusedChatIndex >= 0 && flatItems.length > 0) {
+      const flatIndex = flatItems.findIndex(
+        (item) =>
+          item.type === "chat" && item.originalIndex === focusedChatIndex,
+      )
+
+      if (flatIndex !== -1) {
+        rowVirtualizer.scrollToIndex(flatIndex, {
+          align: "auto",
           behavior: "smooth",
+        })
+
+        // Attempt to focus after a small delay to allow virtualization to render
+        requestAnimationFrame(() => {
+          const focusedElement = scrollContainerRef.current?.querySelector(
+            `[data-subchat-index="${focusedChatIndex}"]`,
+          ) as HTMLElement
+          if (focusedElement) {
+            appStore.set(suppressInputFocusAtom, true)
+            focusedElement.focus({ preventScroll: true })
+          }
         })
       }
     }
-  }, [focusedChatIndex, filteredSubChats.length])
+  }, [focusedChatIndex, flatItems, rowVirtualizer])
 
   // Unified scroll handler for gradients (works with both event and direct calls)
   const updateScrollGradients = useCallback((element?: HTMLDivElement) => {
@@ -487,17 +548,23 @@ export function AgentsSubChatsSidebar({
       // Add to unified undo stack for Cmd+Z
       if (parentChatId) {
         const timeoutId = setTimeout(() => {
-          setUndoStack((prev) => prev.filter(
-            (item) => !(item.type === "subchat" && item.subChatId === subChatId)
-          ))
+          setUndoStack((prev: UndoItem[]) =>
+            prev.filter(
+              (item) =>
+                !(item.type === "subchat" && item.subChatId === subChatId),
+            ),
+          )
         }, 10000)
 
-        setUndoStack((prev) => [...prev, {
-          type: "subchat",
-          subChatId,
-          chatId: parentChatId,
-          timeoutId,
-        }])
+        setUndoStack((prev: UndoItem[]) => [
+          ...prev,
+          {
+            type: "subchat",
+            subChatId,
+            chatId: parentChatId,
+            timeoutId,
+          },
+        ])
       }
     },
     [openSubChats.length, allSubChats, parentChatId, setUndoStack],
@@ -573,13 +640,20 @@ export function AgentsSubChatsSidebar({
       if (parentChatId) {
         const newItems: UndoItem[] = idsToClose.map((id) => {
           const timeoutId = setTimeout(() => {
-            setUndoStack((prev) => prev.filter(
-              (item) => !(item.type === "subchat" && item.subChatId === id)
-            ))
+            setUndoStack((prev: UndoItem[]) =>
+              prev.filter(
+                (item) => !(item.type === "subchat" && item.subChatId === id),
+              ),
+            )
           }, 10000)
-          return { type: "subchat" as const, subChatId: id, chatId: parentChatId, timeoutId }
+          return {
+            type: "subchat" as const,
+            subChatId: id,
+            chatId: parentChatId,
+            timeoutId,
+          }
         })
-        setUndoStack((prev) => [...prev, ...newItems])
+        setUndoStack((prev: UndoItem[]) => [...prev, ...newItems])
       }
     },
     [filteredSubChats, parentChatId, setUndoStack],
@@ -595,13 +669,20 @@ export function AgentsSubChatsSidebar({
     if (parentChatId) {
       const newItems: UndoItem[] = idsToClose.map((id) => {
         const timeoutId = setTimeout(() => {
-          setUndoStack((prev) => prev.filter(
-            (item) => !(item.type === "subchat" && item.subChatId === id)
-          ))
+          setUndoStack((prev: UndoItem[]) =>
+            prev.filter(
+              (item) => !(item.type === "subchat" && item.subChatId === id),
+            ),
+          )
         }, 10000)
-        return { type: "subchat" as const, subChatId: id, chatId: parentChatId, timeoutId }
+        return {
+          type: "subchat" as const,
+          subChatId: id,
+          chatId: parentChatId,
+          timeoutId,
+        }
       })
-      setUndoStack((prev) => [...prev, ...newItems])
+      setUndoStack((prev: UndoItem[]) => [...prev, ...newItems])
     }
   }, [parentChatId, setUndoStack])
 
@@ -632,7 +713,7 @@ export function AgentsSubChatsSidebar({
       useAgentSubChatStore.getState().updateSubChatName(subChatId, newName)
 
       // Remove from justCreatedIds to prevent typewriter animation on manual rename
-      setJustCreatedIds((prev) => {
+      setJustCreatedIds((prev: Set<string>) => {
         if (prev.has(subChatId)) {
           const next = new Set(prev)
           next.delete(subChatId)
@@ -683,7 +764,7 @@ export function AgentsSubChatsSidebar({
     }
 
     // Track this subchat as just created for typewriter effect
-    setJustCreatedIds((prev) => new Set([...prev, newId]))
+    setJustCreatedIds((prev: Set<string>) => new Set([...prev, newId]))
 
     // Initialize atomFamily mode for the new sub-chat
     appStore.set(subChatModeAtomFamily(newId), defaultAgentMode)
@@ -709,8 +790,6 @@ export function AgentsSubChatsSidebar({
       state.addToOpenSubChats(subChat.id)
     }
     state.setActiveSubChat(subChat.id)
-
-    setIsHistoryOpen(false)
   }, [])
 
   // Sort sub-chats by most recent first for history
@@ -820,13 +899,20 @@ export function AgentsSubChatsSidebar({
         if (parentChatId) {
           const newItems: UndoItem[] = idsToArchive.map((id) => {
             const timeoutId = setTimeout(() => {
-              setUndoStack((prev) => prev.filter(
-                (item) => !(item.type === "subchat" && item.subChatId === id)
-              ))
+              setUndoStack((prev: UndoItem[]) =>
+                prev.filter(
+                  (item) => !(item.type === "subchat" && item.subChatId === id),
+                ),
+              )
             }, 10000)
-            return { type: "subchat" as const, subChatId: id, chatId: parentChatId, timeoutId }
+            return {
+              type: "subchat" as const,
+              subChatId: id,
+              chatId: parentChatId,
+              timeoutId,
+            }
           })
-          setUndoStack((prev) => [...prev, ...newItems])
+          setUndoStack((prev: UndoItem[]) => [...prev, ...newItems])
         }
       }
     }
@@ -1196,578 +1282,343 @@ export function AgentsSubChatsSidebar({
               {filteredSubChats.length > 0 ? (
                 <div
                   className={cn("mb-4", isMultiSelectMode ? "px-0" : "-mx-1")}
+                  style={{
+                    height: `${rowVirtualizer.getTotalSize()}px`,
+                    width: "100%",
+                    position: "relative",
+                  }}
                 >
-                  {/* Pinned section */}
-                  {pinnedChats.length > 0 && (
-                    <>
-                      <div
-                        className={cn(
-                          "flex items-center h-4 mb-1",
-                          isMultiSelectMode ? "pl-3" : "pl-2",
-                        )}
-                      >
-                        <h3 className="text-xs font-medium text-muted-foreground whitespace-nowrap">
-                          Pinned Chats
-                        </h3>
-                      </div>
-                      <div className="list-none p-0 m-0 mb-3">
-                        {pinnedChats.map((subChat, index) => {
-                          const isSubChatLoading = loadingChatIds.has(
-                            subChat.id,
-                          )
-                          const isActive = activeSubChatId === subChat.id
-                          const isPinned = pinnedSubChatIds.includes(subChat.id)
-                          const globalIndex = filteredSubChats.findIndex(
-                            (c) => c.id === subChat.id,
-                          )
-                          const isFocused =
-                            focusedChatIndex === globalIndex &&
-                            focusedChatIndex >= 0
-                          const hasUnseen = subChatUnseenChanges.has(subChat.id)
-                          const timeAgo = formatTimeAgo(
-                            subChat.updated_at || subChat.created_at,
-                          )
-                          const mode = subChat.mode || "agent"
-                          const isChecked = selectedSubChatIds.has(subChat.id)
-                          const draftText = getDraftText(subChat.id)
-                          const hasPendingQuestion = pendingQuestionsMap.has(subChat.id)
-                          const hasPendingPlan = pendingPlanApprovals.has(subChat.id)
-                          const fileChanges = subChatFiles.get(subChat.id) || []
-                          const stats =
-                            fileChanges.length > 0
-                              ? fileChanges.reduce(
-                                  (acc, f) => ({
-                                    fileCount: acc.fileCount + 1,
-                                    additions: acc.additions + f.additions,
-                                    deletions: acc.deletions + f.deletions,
-                                  }),
-                                  { fileCount: 0, additions: 0, deletions: 0 },
-                                )
-                              : null
+                  {rowVirtualizer.getVirtualItems().map((virtualRow) => {
+                    const item = flatItems[virtualRow.index]
+                    const translateY = virtualRow.start
 
-                          return (
-                            <ContextMenu key={subChat.id}>
-                              <ContextMenuTrigger asChild>
-                                <div
-                                  data-subchat-index={globalIndex}
-                                  onClick={(e) =>
-                                    handleSubChatItemClick(
-                                      subChat.id,
-                                      e,
-                                      globalIndex,
-                                    )
+                    if (item.type === "header") {
+                      return (
+                        <div
+                          key={virtualRow.key}
+                          style={{
+                            position: "absolute",
+                            top: 0,
+                            left: 0,
+                            width: "100%",
+                            height: `${virtualRow.size}px`,
+                            transform: `translateY(${translateY}px)`,
+                          }}
+                          className={cn(
+                            "flex items-center pl-2",
+                            isMultiSelectMode ? "pl-3" : "pl-2",
+                          )}
+                        >
+                          <h3 className="text-xs font-medium text-muted-foreground whitespace-nowrap leading-none pb-1">
+                            {item.text}
+                          </h3>
+                        </div>
+                      )
+                    }
+
+                    if (item.type === "spacer") {
+                      return null
+                    }
+
+                    const subChat = item.data!
+                    const globalIndex = item.originalIndex!
+
+                    const isSubChatLoading = loadingChatIds.has(subChat.id)
+                    const isActive = activeSubChatId === subChat.id
+                    const isPinned = pinnedSubChatIds.includes(subChat.id)
+                    const isFocused =
+                      focusedChatIndex === globalIndex &&
+                      focusedChatIndex >= 0
+                    const hasUnseen = subChatUnseenChanges.has(subChat.id)
+                    const timeAgo = formatTimeAgo(
+                      subChat.updated_at || subChat.created_at,
+                    )
+                    const mode = subChat.mode || "agent"
+                    const isChecked = selectedSubChatIds.has(subChat.id)
+                    const draftText = getDraftText(subChat.id)
+                    const hasPendingQuestion = pendingQuestionsMap.has(subChat.id)
+                    const hasPendingPlan = pendingPlanApprovals.has(subChat.id)
+                    const fileChanges = subChatFiles.get(subChat.id) || []
+                    const stats =
+                      fileChanges.length > 0
+                        ? fileChanges.reduce(
+                            (acc, f) => ({
+                              fileCount: acc.fileCount + 1,
+                              additions: acc.additions + f.additions,
+                              deletions: acc.deletions + f.deletions,
+                            }),
+                            { fileCount: 0, additions: 0, deletions: 0 },
+                          )
+                        : null
+
+                    return (
+                      <div
+                        key={virtualRow.key}
+                        data-index={virtualRow.index}
+                        ref={rowVirtualizer.measureElement}
+                        style={{
+                          position: "absolute",
+                          top: 0,
+                          left: 0,
+                          width: "100%",
+                          transform: `translateY(${translateY}px)`,
+                        }}
+                      >
+                        <ContextMenu>
+                          <ContextMenuTrigger asChild>
+                            <div
+                              data-subchat-index={globalIndex}
+                              onClick={(e) =>
+                                handleSubChatItemClick(
+                                  subChat.id,
+                                  e,
+                                  globalIndex,
+                                )
+                              }
+                              tabIndex={0}
+                              onKeyDown={(e) => {
+                                if (e.key === "Enter" || e.key === " ") {
+                                  e.preventDefault()
+                                  handleSubChatItemClick(
+                                    subChat.id,
+                                    undefined,
+                                    globalIndex,
+                                  )
+                                }
+                                if (
+                                  e.key === "ArrowDown" ||
+                                  e.key === "ArrowUp"
+                                ) {
+                                  e.preventDefault()
+                                  const nextIndex =
+                                    e.key === "ArrowDown"
+                                      ? globalIndex + 1
+                                      : globalIndex - 1
+
+                                      if (
+                                        nextIndex >= 0 &&
+                                        nextIndex < filteredSubChats.length
+                                      ) {
+                                        setFocusedChatIndex(nextIndex)
                                   }
-                                  tabIndex={0}
-                                  onKeyDown={(e) => {
-                                    if (e.key === "Enter" || e.key === " ") {
-                                      e.preventDefault()
-                                      handleSubChatItemClick(
-                                        subChat.id,
-                                        undefined,
-                                        globalIndex,
-                                      )
-                                    }
-                                    if (e.key === "ArrowDown" || e.key === "ArrowUp") {
-                                      e.preventDefault()
-                                      const nextIndex = e.key === "ArrowDown" ? globalIndex + 1 : globalIndex - 1
-                                      const container = (e.currentTarget as HTMLElement).closest("[data-sidebar-scroll]")
-                                      const nextEl = container?.querySelector<HTMLElement>(`[data-subchat-index="${nextIndex}"]`)
-                                      if (nextEl) {
-                                        appStore.set(suppressInputFocusAtom, true)
-                                        nextEl.click()
-                                        nextEl.focus()
-                                        nextEl.scrollIntoView({ block: "nearest" })
-                                      }
-                                    }
-                                  }}
-                                  onMouseEnter={(e) => {
-                                    hoveredChatIndexRef.current = globalIndex
-                                    handleSubChatMouseEnter(
-                                      subChat.id,
-                                      subChat.name || "New Chat",
-                                      e.currentTarget,
-                                    )
-                                  }}
-                                  onMouseLeave={() => {
-                                    hoveredChatIndexRef.current = -1
-                                    handleSubChatMouseLeave()
-                                  }}
-                                  className={cn(
-                                    "w-full text-left py-1.5 transition-colors duration-75 cursor-pointer group relative",
-                                    "outline-offset-2 focus-visible:outline focus-visible:outline-2 focus-visible:outline-ring/70",
-                                    isMultiSelectMode ? "px-3" : "pl-2 pr-2",
-                                    isMultiSelectMode ? "" : "rounded-md",
-                                    isActive
+                                }
+                              }}
+                              onMouseEnter={(e) => {
+                                hoveredChatIndexRef.current = globalIndex
+                                handleSubChatMouseEnter(
+                                  subChat.id,
+                                  subChat.name || "New Chat",
+                                  e.currentTarget,
+                                )
+                              }}
+                              onMouseLeave={() => {
+                                hoveredChatIndexRef.current = -1
+                                handleSubChatMouseLeave()
+                              }}
+                              className={cn(
+                                "w-full text-left py-1.5 transition-colors duration-75 cursor-pointer group relative",
+                                "outline-offset-2 focus-visible:outline focus-visible:outline-2 focus-visible:outline-ring/70",
+                                isMultiSelectMode ? "px-3" : "pl-2 pr-2",
+                                isMultiSelectMode ? "" : "rounded-md",
+                                isActive
+                                  ? "bg-foreground/5 text-foreground"
+                                  : isChecked
+                                    ? "bg-foreground/5 text-foreground"
+                                    : isFocused
                                       ? "bg-foreground/5 text-foreground"
-                                      : isChecked
-                                        ? "bg-foreground/5 text-foreground"
-                                        : isFocused
-                                          ? "bg-foreground/5 text-foreground"
-                                          : "text-muted-foreground hover:bg-foreground/5 hover:text-foreground",
-                                  )}
-                                >
-                                  <div className="flex items-start gap-2.5">
-                                    {/* Icon/Checkbox container */}
-                                    <div className="pt-0.5 flex-shrink-0 w-4 h-4 flex items-center justify-center relative">
-                                      {/* Checkbox - shown in multi-select mode */}
+                                      : "text-muted-foreground hover:bg-foreground/5 hover:text-foreground",
+                              )}
+                            >
+                              <div className="flex items-start gap-2.5">
+                                {/* Icon/Checkbox container */}
+                                <div className="pt-0.5 flex-shrink-0 w-4 h-4 flex items-center justify-center relative">
+                                  {/* Checkbox - shown in multi-select mode */}
+                                  <div
+                                    className={cn(
+                                      "absolute inset-0 flex items-center justify-center transition-[opacity,transform] duration-150 ease-out",
+                                      isMultiSelectMode
+                                        ? "opacity-100 scale-100"
+                                        : "opacity-0 scale-95 pointer-events-none",
+                                    )}
+                                    onClick={(e) =>
+                                      handleCheckboxClick(e, subChat.id)
+                                    }
+                                  >
+                                    <Checkbox
+                                      checked={isChecked}
+                                      className="cursor-pointer h-4 w-4"
+                                      tabIndex={isMultiSelectMode ? 0 : -1}
+                                    />
+                                  </div>
+                                  {/* Mode icon or Question icon - hidden in multi-select mode */}
+                                  <div
+                                    className={cn(
+                                      "transition-[opacity,transform] duration-150 ease-out",
+                                      isMultiSelectMode
+                                        ? "opacity-0 scale-95 pointer-events-none"
+                                        : "opacity-100 scale-100",
+                                    )}
+                                  >
+                                    {hasPendingQuestion ? (
+                                      <QuestionIcon className="w-4 h-4 text-blue-500" />
+                                    ) : mode === "plan" ? (
+                                      <PlanIcon className="w-4 h-4 text-muted-foreground" />
+                                    ) : (
+                                      <AgentIcon className="w-4 h-4 text-muted-foreground" />
+                                    )}
+                                  </div>
+                                  {/* Badge in bottom-right corner - hidden in multi-select mode and when pending question */}
+                                  {(isSubChatLoading ||
+                                    hasUnseen ||
+                                    hasPendingPlan) &&
+                                    !isMultiSelectMode &&
+                                    !hasPendingQuestion && (
                                       <div
                                         className={cn(
-                                          "absolute inset-0 flex items-center justify-center transition-[opacity,transform] duration-150 ease-out",
-                                          isMultiSelectMode
-                                            ? "opacity-100 scale-100"
-                                            : "opacity-0 scale-95 pointer-events-none",
-                                        )}
-                                        onClick={(e) =>
-                                          handleCheckboxClick(e, subChat.id)
-                                        }
-                                      >
-                                        <Checkbox
-                                          checked={isChecked}
-                                          className="cursor-pointer h-4 w-4"
-                                          tabIndex={isMultiSelectMode ? 0 : -1}
-                                        />
-                                      </div>
-                                      {/* Mode icon or Question icon - hidden in multi-select mode */}
-                                      <div
-                                        className={cn(
-                                          "transition-[opacity,transform] duration-150 ease-out",
-                                          isMultiSelectMode
-                                            ? "opacity-0 scale-95 pointer-events-none"
-                                            : "opacity-100 scale-100",
+                                          "absolute -bottom-1 -right-1 w-3 h-3 rounded-full flex items-center justify-center",
+                                          isActive
+                                            ? "bg-[#E8E8E8] dark:bg-[#1B1B1B]"
+                                            : "bg-[#F4F4F4] group-hover:bg-[#E8E8E8] dark:bg-[#101010] dark:group-hover:bg-[#1B1B1B]",
                                         )}
                                       >
-                                        {hasPendingQuestion ? (
-                                          <QuestionIcon className="w-4 h-4 text-blue-500" />
-                                        ) : mode === "plan" ? (
-                                          <PlanIcon className="w-4 h-4 text-muted-foreground" />
-                                        ) : (
-                                          <AgentIcon className="w-4 h-4 text-muted-foreground" />
-                                        )}
-                                      </div>
-                                      {/* Badge in bottom-right corner - hidden in multi-select mode and when pending question */}
-                                      {(isSubChatLoading || hasUnseen || hasPendingPlan) &&
-                                        !isMultiSelectMode && !hasPendingQuestion && (
-                                          <div
-                                            className={cn(
-                                              "absolute -bottom-1 -right-1 w-3 h-3 rounded-full flex items-center justify-center",
-                                              isActive
-                                                ? "bg-[#E8E8E8] dark:bg-[#1B1B1B]"
-                                                : "bg-[#F4F4F4] group-hover:bg-[#E8E8E8] dark:bg-[#101010] dark:group-hover:bg-[#1B1B1B]",
-                                            )}
-                                          >
-                                            {/* Priority: loader > amber dot (pending plan) > blue dot (unseen) */}
-                                            {isSubChatLoading ? (
-                                              <LoadingDot isLoading={true} className="w-2.5 h-2.5 text-muted-foreground" />
-                                            ) : hasPendingPlan ? (
-                                              <div className="w-1.5 h-1.5 rounded-full bg-amber-500" />
-                                            ) : (
-                                              <LoadingDot isLoading={false} className="w-2.5 h-2.5 text-muted-foreground" />
-                                            )}
-                                          </div>
-                                        )}
-                                    </div>
-                                    <div className="flex-1 min-w-0 flex flex-col gap-0.5">
-                                      <div className="flex items-center gap-1">
-                                        <span
-                                          ref={(el) => {
-                                            if (el)
-                                              subChatNameRefs.current.set(
-                                                subChat.id,
-                                                el,
-                                              )
-                                          }}
-                                          className="truncate block text-sm leading-tight flex-1"
-                                        >
-                                          <TypewriterText
-                                            text={subChat.name || ""}
-                                            placeholder="New Chat"
-                                            id={subChat.id}
-                                            isJustCreated={justCreatedIds.has(subChat.id)}
-                                            showPlaceholder={true}
+                                        {/* Priority: loader > amber dot (pending plan) > blue dot (unseen) */}
+                                        {isSubChatLoading ? (
+                                          <LoadingDot
+                                            isLoading={true}
+                                            className="w-2.5 h-2.5 text-muted-foreground"
                                           />
-                                        </span>
-                                        {!isMultiSelectMode && (
-                                          <button
-                                            onClick={(e) => {
-                                              e.stopPropagation()
-                                              handleArchiveSubChat(subChat.id)
-                                            }}
-                                            tabIndex={-1}
-                                            className="flex-shrink-0 text-muted-foreground hover:text-foreground active:text-foreground transition-[opacity,transform,color] duration-150 ease-out opacity-0 scale-95 pointer-events-none group-hover:opacity-100 group-hover:scale-100 group-hover:pointer-events-auto active:scale-[0.97]"
-                                            aria-label="Archive agent"
-                                          >
-                                            <ArchiveIcon className="h-3.5 w-3.5" />
-                                          </button>
-                                        )}
-                                      </div>
-                                      <div className="flex items-center gap-1.5 text-[11px] text-muted-foreground/60 min-w-0">
-                                        {draftText ? (
-                                          <span className="truncate flex-1 min-w-0">
-                                            <span className="text-blue-500">Draft:</span>{" "}
-                                            {draftText}
-                                          </span>
+                                        ) : hasPendingPlan ? (
+                                          <div className="w-1.5 h-1.5 rounded-full bg-amber-500" />
                                         ) : (
-                                          <span className="truncate flex-1 min-w-0">
-                                            {stats ? (
-                                              <>
-                                                {stats.fileCount}{" "}
-                                                {stats.fileCount === 1
-                                                  ? "file"
-                                                  : "files"}
-                                              </>
-                                            ) : null}
-                                          </span>
+                                          <LoadingDot
+                                            isLoading={false}
+                                            className="w-2.5 h-2.5 text-muted-foreground"
+                                          />
                                         )}
-                                        <div className="flex items-center gap-1.5 flex-shrink-0">
-                                          {!draftText && stats && (stats.additions > 0 || stats.deletions > 0) && (
-                                            <>
-                                              <span className="text-green-600 dark:text-green-400">
-                                                +{stats.additions}
-                                              </span>
-                                              <span className="text-red-600 dark:text-red-400">
-                                                -{stats.deletions}
-                                              </span>
-                                            </>
-                                          )}
-                                          <span>{timeAgo}</span>
-                                        </div>
                                       </div>
+                                    )}
+                                </div>
+                                <div className="flex-1 min-w-0 flex flex-col gap-0.5">
+                                  <div className="flex items-center gap-1">
+                                    <span
+                                      ref={(el) => {
+                                        if (el)
+                                          subChatNameRefs.current.set(
+                                            subChat.id,
+                                            el,
+                                          )
+                                      }}
+                                      className="truncate block text-sm leading-tight flex-1"
+                                    >
+                                      <TypewriterText
+                                        text={subChat.name || ""}
+                                        placeholder="New Chat"
+                                        id={subChat.id}
+                                        isJustCreated={justCreatedIds.has(
+                                          subChat.id,
+                                        )}
+                                        showPlaceholder={true}
+                                      />
+                                    </span>
+                                    {!isMultiSelectMode && (
+                                      <button
+                                        onClick={(e) => {
+                                          e.stopPropagation()
+                                          handleArchiveSubChat(subChat.id)
+                                        }}
+                                        tabIndex={-1}
+                                        className="flex-shrink-0 text-muted-foreground hover:text-foreground active:text-foreground transition-[opacity,transform,color] duration-150 ease-out opacity-0 scale-95 pointer-events-none group-hover:opacity-100 group-hover:scale-100 group-hover:pointer-events-auto active:scale-[0.97]"
+                                        aria-label="Archive agent"
+                                      >
+                                        <ArchiveIcon className="h-3.5 w-3.5" />
+                                      </button>
+                                    )}
+                                  </div>
+                                  <div className="flex items-center gap-1.5 text-[11px] text-muted-foreground/60 min-w-0">
+                                    {draftText ? (
+                                      <span className="truncate flex-1 min-w-0">
+                                        <span className="text-blue-500">
+                                          Draft:
+                                        </span>{" "}
+                                        {draftText}
+                                      </span>
+                                    ) : (
+                                      <span className="truncate flex-1 min-w-0">
+                                        {stats ? (
+                                          <>
+                                            {stats.fileCount}{" "}
+                                            {stats.fileCount === 1
+                                              ? "file"
+                                              : "files"}
+                                          </>
+                                        ) : null}
+                                      </span>
+                                    )}
+                                    <div className="flex items-center gap-1.5 flex-shrink-0">
+                                      {!draftText &&
+                                        stats &&
+                                        (stats.additions > 0 ||
+                                          stats.deletions > 0) && (
+                                          <>
+                                            <span className="text-green-600 dark:text-green-400">
+                                              +{stats.additions}
+                                            </span>
+                                            <span className="text-red-600 dark:text-red-400">
+                                              -{stats.deletions}
+                                            </span>
+                                          </>
+                                        )}
+                                      <span>{timeAgo}</span>
                                     </div>
                                   </div>
                                 </div>
-                              </ContextMenuTrigger>
-                              {/* Multi-select context menu */}
-                              {isMultiSelectMode &&
-                              selectedSubChatIds.has(subChat.id) ? (
-                                <ContextMenuContent className="w-48">
-                                  {canShowPinOption && (
-                                    <>
-                                      <ContextMenuItem
-                                        onClick={
-                                          areAllSelectedPinned
-                                            ? handleBulkUnpin
-                                            : handleBulkPin
-                                        }
-                                      >
-                                        {areAllSelectedPinned
-                                          ? `Unpin ${selectedSubChatIds.size} ${pluralize(selectedSubChatIds.size, "chat")}`
-                                          : `Pin ${selectedSubChatIds.size} ${pluralize(selectedSubChatIds.size, "chat")}`}
-                                      </ContextMenuItem>
-                                      <ContextMenuSeparator />
-                                    </>
-                                  )}
-                                  <ContextMenuItem onClick={handleBulkArchive}>
-                                    Archive {selectedSubChatIds.size}{" "}
-                                    {pluralize(selectedSubChatIds.size, "chat")}
-                                  </ContextMenuItem>
-                                </ContextMenuContent>
-                              ) : (
-                                <SubChatContextMenu
-                                  subChat={subChat}
-                                  isPinned={isPinned}
-                                  onTogglePin={togglePinSubChat}
-                                  onRename={handleRenameClick}
-                                  onArchive={handleArchiveSubChat}
-                                  onArchiveAllBelow={handleArchiveAllBelow}
-                                  onArchiveOthers={onCloseOtherChats}
-                                  isOnlyChat={openSubChats.length === 1}
-                                  currentIndex={globalIndex}
-                                  totalCount={filteredSubChats.length}
-                                  chatId={parentChatId}
-                                />
-                              )}
-                            </ContextMenu>
-                          )
-                        })}
-                      </div>
-                    </>
-                  )}
-
-                  {/* Unpinned section */}
-                  {unpinnedChats.length > 0 && (
-                    <>
-                      <div
-                        className={cn(
-                          "flex items-center h-4 mb-1",
-                          isMultiSelectMode ? "pl-3" : "pl-2",
-                        )}
-                      >
-                        <h3 className="text-xs font-medium text-muted-foreground whitespace-nowrap">
-                          {pinnedChats.length > 0 ? "Recent chats" : "Chats"}
-                        </h3>
-                      </div>
-                      <div className="list-none p-0 m-0">
-                        {unpinnedChats.map((subChat, index) => {
-                          const isSubChatLoading = loadingChatIds.has(
-                            subChat.id,
-                          )
-                          const isActive = activeSubChatId === subChat.id
-                          const isPinned = pinnedSubChatIds.includes(subChat.id)
-                          const globalIndex = filteredSubChats.findIndex(
-                            (c) => c.id === subChat.id,
-                          )
-                          const isFocused =
-                            focusedChatIndex === globalIndex &&
-                            focusedChatIndex >= 0
-                          const hasUnseen = subChatUnseenChanges.has(subChat.id)
-                          const timeAgo = formatTimeAgo(
-                            subChat.updated_at || subChat.created_at,
-                          )
-                          const mode = subChat.mode || "agent"
-                          const isChecked = selectedSubChatIds.has(subChat.id)
-                          const draftText = getDraftText(subChat.id)
-                          const hasPendingQuestion = pendingQuestionsMap.has(subChat.id)
-                          const hasPendingPlan = pendingPlanApprovals.has(subChat.id)
-                          const fileChanges = subChatFiles.get(subChat.id) || []
-                          const stats =
-                            fileChanges.length > 0
-                              ? fileChanges.reduce(
-                                  (acc, f) => ({
-                                    fileCount: acc.fileCount + 1,
-                                    additions: acc.additions + f.additions,
-                                    deletions: acc.deletions + f.deletions,
-                                  }),
-                                  { fileCount: 0, additions: 0, deletions: 0 },
-                                )
-                              : null
-
-                          return (
-                            <ContextMenu key={subChat.id}>
-                              <ContextMenuTrigger asChild>
-                                <div
-                                  data-subchat-index={globalIndex}
-                                  onClick={(e) =>
-                                    handleSubChatItemClick(
-                                      subChat.id,
-                                      e,
-                                      globalIndex,
-                                    )
-                                  }
-                                  tabIndex={0}
-                                  onKeyDown={(e) => {
-                                    if (e.key === "Enter" || e.key === " ") {
-                                      e.preventDefault()
-                                      handleSubChatItemClick(
-                                        subChat.id,
-                                        undefined,
-                                        globalIndex,
-                                      )
+                              </div>
+                            </div>
+                          </ContextMenuTrigger>
+                          {/* Multi-select context menu */}
+                          {isMultiSelectMode &&
+                          selectedSubChatIds.has(subChat.id) ? (
+                            <ContextMenuContent className="w-48">
+                              {canShowPinOption && (
+                                <>
+                                  <ContextMenuItem
+                                    onClick={
+                                      areAllSelectedPinned
+                                        ? handleBulkUnpin
+                                        : handleBulkPin
                                     }
-                                    if (e.key === "ArrowDown" || e.key === "ArrowUp") {
-                                      e.preventDefault()
-                                      const nextIndex = e.key === "ArrowDown" ? globalIndex + 1 : globalIndex - 1
-                                      const container = (e.currentTarget as HTMLElement).closest("[data-sidebar-scroll]")
-                                      const nextEl = container?.querySelector<HTMLElement>(`[data-subchat-index="${nextIndex}"]`)
-                                      if (nextEl) {
-                                        appStore.set(suppressInputFocusAtom, true)
-                                        nextEl.click()
-                                        nextEl.focus()
-                                        nextEl.scrollIntoView({ block: "nearest" })
-                                      }
-                                    }
-                                  }}
-                                  onMouseEnter={(e) => {
-                                    hoveredChatIndexRef.current = globalIndex
-                                    handleSubChatMouseEnter(
-                                      subChat.id,
-                                      subChat.name || "New Chat",
-                                      e.currentTarget,
-                                    )
-                                  }}
-                                  onMouseLeave={() => {
-                                    hoveredChatIndexRef.current = -1
-                                    handleSubChatMouseLeave()
-                                  }}
-                                  className={cn(
-                                    "w-full text-left py-1.5 transition-colors duration-75 cursor-pointer group relative",
-                                    "outline-offset-2 focus-visible:outline focus-visible:outline-2 focus-visible:outline-ring/70",
-                                    isMultiSelectMode ? "px-3" : "pl-2 pr-2",
-                                    isMultiSelectMode ? "" : "rounded-md",
-                                    isActive
-                                      ? "bg-foreground/5 text-foreground"
-                                      : isChecked
-                                        ? "bg-foreground/5 text-foreground"
-                                        : isFocused
-                                          ? "bg-foreground/5 text-foreground"
-                                          : "text-muted-foreground hover:bg-foreground/5 hover:text-foreground",
-                                  )}
-                                >
-                                  <div className="flex items-start gap-2.5">
-                                    {/* Icon/Checkbox container */}
-                                    <div className="pt-0.5 flex-shrink-0 w-4 h-4 flex items-center justify-center relative">
-                                      {/* Checkbox - shown in multi-select mode */}
-                                      <div
-                                        className={cn(
-                                          "absolute inset-0 flex items-center justify-center transition-[opacity,transform] duration-150 ease-out",
-                                          isMultiSelectMode
-                                            ? "opacity-100 scale-100"
-                                            : "opacity-0 scale-95 pointer-events-none",
-                                        )}
-                                        onClick={(e) =>
-                                          handleCheckboxClick(e, subChat.id)
-                                        }
-                                      >
-                                        <Checkbox
-                                          checked={isChecked}
-                                          className="cursor-pointer h-4 w-4"
-                                          tabIndex={isMultiSelectMode ? 0 : -1}
-                                        />
-                                      </div>
-                                      {/* Mode icon or Question icon - hidden in multi-select mode */}
-                                      <div
-                                        className={cn(
-                                          "transition-[opacity,transform] duration-150 ease-out",
-                                          isMultiSelectMode
-                                            ? "opacity-0 scale-95 pointer-events-none"
-                                            : "opacity-100 scale-100",
-                                        )}
-                                      >
-                                        {hasPendingQuestion ? (
-                                          <QuestionIcon className="w-4 h-4 text-blue-500" />
-                                        ) : mode === "plan" ? (
-                                          <PlanIcon className="w-4 h-4 text-muted-foreground" />
-                                        ) : (
-                                          <AgentIcon className="w-4 h-4 text-muted-foreground" />
-                                        )}
-                                      </div>
-                                      {/* Badge - hidden in multi-select mode and when pending question */}
-                                      {(isSubChatLoading || hasUnseen || hasPendingPlan) &&
-                                        !isMultiSelectMode && !hasPendingQuestion && (
-                                          <div
-                                            className={cn(
-                                              "absolute -bottom-1 -right-1 w-3 h-3 rounded-full flex items-center justify-center",
-                                              isActive
-                                                ? "bg-[#E8E8E8] dark:bg-[#1B1B1B]"
-                                                : "bg-[#F4F4F4] group-hover:bg-[#E8E8E8] dark:bg-[#101010] dark:group-hover:bg-[#1B1B1B]",
-                                            )}
-                                          >
-                                            {/* Priority: loader > amber dot (pending plan) > blue dot (unseen) */}
-                                            {isSubChatLoading ? (
-                                              <LoadingDot isLoading={true} className="w-2.5 h-2.5 text-muted-foreground" />
-                                            ) : hasPendingPlan ? (
-                                              <div className="w-1.5 h-1.5 rounded-full bg-amber-500" />
-                                            ) : (
-                                              <LoadingDot isLoading={false} className="w-2.5 h-2.5 text-muted-foreground" />
-                                            )}
-                                          </div>
-                                        )}
-                                    </div>
-                                    <div className="flex-1 min-w-0 flex flex-col gap-0.5">
-                                      <div className="flex items-center gap-1">
-                                        <span
-                                          ref={(el) => {
-                                            if (el)
-                                              subChatNameRefs.current.set(
-                                                subChat.id,
-                                                el,
-                                              )
-                                          }}
-                                          className="truncate block text-sm leading-tight flex-1"
-                                        >
-                                          <TypewriterText
-                                            text={subChat.name || ""}
-                                            placeholder="New Chat"
-                                            id={subChat.id}
-                                            isJustCreated={justCreatedIds.has(subChat.id)}
-                                            showPlaceholder={true}
-                                          />
-                                        </span>
-                                        {!isMultiSelectMode && (
-                                          <button
-                                            onClick={(e) => {
-                                              e.stopPropagation()
-                                              handleArchiveSubChat(subChat.id)
-                                            }}
-                                            tabIndex={-1}
-                                            className="flex-shrink-0 text-muted-foreground hover:text-foreground active:text-foreground transition-[opacity,transform,color] duration-150 ease-out opacity-0 scale-95 pointer-events-none group-hover:opacity-100 group-hover:scale-100 group-hover:pointer-events-auto active:scale-[0.97]"
-                                            aria-label="Archive agent"
-                                          >
-                                            <ArchiveIcon className="h-3.5 w-3.5" />
-                                          </button>
-                                        )}
-                                      </div>
-                                      <div className="flex items-center gap-1.5 text-[11px] text-muted-foreground/60 min-w-0">
-                                        {draftText ? (
-                                          <span className="truncate flex-1 min-w-0">
-                                            <span className="text-blue-500">Draft:</span>{" "}
-                                            {draftText}
-                                          </span>
-                                        ) : (
-                                          <span className="truncate flex-1 min-w-0">
-                                            {stats ? (
-                                              <>
-                                                {stats.fileCount}{" "}
-                                                {stats.fileCount === 1
-                                                  ? "file"
-                                                  : "files"}
-                                              </>
-                                            ) : null}
-                                          </span>
-                                        )}
-                                        <div className="flex items-center gap-1.5 flex-shrink-0">
-                                          {!draftText && stats && (stats.additions > 0 || stats.deletions > 0) && (
-                                            <>
-                                              <span className="text-green-600 dark:text-green-400">
-                                                +{stats.additions}
-                                              </span>
-                                              <span className="text-red-600 dark:text-red-400">
-                                                -{stats.deletions}
-                                              </span>
-                                            </>
-                                          )}
-                                          <span>{timeAgo}</span>
-                                        </div>
-                                      </div>
-                                    </div>
-                                  </div>
-                                </div>
-                              </ContextMenuTrigger>
-                              {/* Multi-select context menu */}
-                              {isMultiSelectMode &&
-                              selectedSubChatIds.has(subChat.id) ? (
-                                <ContextMenuContent className="w-48">
-                                  {canShowPinOption && (
-                                    <>
-                                      <ContextMenuItem
-                                        onClick={
-                                          areAllSelectedPinned
-                                            ? handleBulkUnpin
-                                            : handleBulkPin
-                                        }
-                                      >
-                                        {areAllSelectedPinned
-                                          ? `Unpin ${selectedSubChatIds.size} ${pluralize(selectedSubChatIds.size, "chat")}`
-                                          : `Pin ${selectedSubChatIds.size} ${pluralize(selectedSubChatIds.size, "chat")}`}
-                                      </ContextMenuItem>
-                                      <ContextMenuSeparator />
-                                    </>
-                                  )}
-                                  <ContextMenuItem onClick={handleBulkArchive}>
-                                    Archive {selectedSubChatIds.size}{" "}
-                                    {pluralize(selectedSubChatIds.size, "chat")}
+                                  >
+                                    {areAllSelectedPinned
+                                      ? `Unpin ${selectedSubChatIds.size} ${pluralize(selectedSubChatIds.size, "chat")}`
+                                      : `Pin ${selectedSubChatIds.size} ${pluralize(selectedSubChatIds.size, "chat")}`}
                                   </ContextMenuItem>
-                                </ContextMenuContent>
-                              ) : (
-                                <SubChatContextMenu
-                                  subChat={subChat}
-                                  isPinned={isPinned}
-                                  onTogglePin={togglePinSubChat}
-                                  onRename={handleRenameClick}
-                                  onArchive={handleArchiveSubChat}
-                                  onArchiveAllBelow={handleArchiveAllBelow}
-                                  onArchiveOthers={onCloseOtherChats}
-                                  isOnlyChat={openSubChats.length === 1}
-                                  currentIndex={globalIndex}
-                                  totalCount={filteredSubChats.length}
-                                  chatId={parentChatId}
-                                />
+                                  <ContextMenuSeparator />
+                                </>
                               )}
-                            </ContextMenu>
-                          )
-                        })}
+                              <ContextMenuItem onClick={handleBulkArchive}>
+                                Archive {selectedSubChatIds.size}{" "}
+                                {pluralize(selectedSubChatIds.size, "chat")}
+                              </ContextMenuItem>
+                            </ContextMenuContent>
+                          ) : (
+                            <SubChatContextMenu
+                              subChat={subChat}
+                              isPinned={isPinned}
+                              onTogglePin={togglePinSubChat}
+                              onRename={handleRenameClick}
+                              onArchive={handleArchiveSubChat}
+                              onArchiveAllBelow={handleArchiveAllBelow}
+                              onArchiveOthers={onCloseOtherChats}
+                              isOnlyChat={openSubChats.length === 1}
+                              currentIndex={globalIndex}
+                              totalCount={filteredSubChats.length}
+                              chatId={parentChatId}
+                            />
+                          )}
+                        </ContextMenu>
                       </div>
-                    </>
-                  )}
+                    )
+                  })}
                 </div>
               ) : searchQuery.trim() ? (
                 <div className="flex items-center justify-center h-full text-sm text-muted-foreground p-4 text-center">
